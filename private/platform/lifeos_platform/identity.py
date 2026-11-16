@@ -4,6 +4,12 @@ Provenance: lines 31-308 of private/server/wine_private.py at Hyrad/lifeos-wine-
 commit 32307eff1b58c30d03b8a73fa3e9bdae462a2e6e (v1.207-private.4), copied unmodified below the
 marker. Only `authenticate` and `Identity` (after the second marker) are new platform code; they
 are the resource-independent half of Wine's original `authorize`.
+
+ONE deliberate deviation inside the copied block (PLATFORM-03 B3, owner-approved 2026-11-16): the
+Device API `expires` and LocalAPI `KeyExpiry` must be timezone-aware instants at most 1 second apart
+(previously: exactly equal). Measured on the real tailnet, the Device API reports every device's
+expiry exactly 1 s later than LocalAPI, so exact equality denied every remote device. All other
+comparisons are unchanged. See `expiry_instants_agree` (new platform code, after the second marker).
 """
 from contextlib import ExitStack
 from dataclasses import dataclass
@@ -297,15 +303,33 @@ class DeviceAuthorization:
             actual = [str(ipaddress.ip_address(a)) for a in data['addresses']]
             if len(actual) != len(set(actual)) or sorted(actual) != sorted(expected):
                 return False
-            expiry = dt.datetime.fromisoformat(data['expires'].replace('Z', '+00:00'))
-            local_expiry = dt.datetime.fromisoformat(node['KeyExpiry'].replace('Z', '+00:00'))
-            return expiry == local_expiry and future(data['expires']) and future(node['KeyExpiry'])
+            # PLATFORM-03 B3 deviation from the verbatim source (was: exact equality); see module docstring.
+            return (expiry_instants_agree(data['expires'], node['KeyExpiry'])
+                    and future(data['expires']) and future(node['KeyExpiry']))
         except Exception:
             return False
 # ---- end verbatim block ----
 
 
 # ---- new platform code ----
+EXPIRY_TOLERANCE_SECONDS = 1
+
+
+def expiry_instants_agree(api_expires, local_expiry, tolerance=EXPIRY_TOLERANCE_SECONDS):
+    """True only if both are ISO-8601 strings with an explicit UTC offset and, as UTC instants, differ
+    by at most `tolerance` seconds. Naive, malformed or non-string values are never accepted."""
+    try:
+        if not isinstance(api_expires, str) or not isinstance(local_expiry, str):
+            return False
+        a = dt.datetime.fromisoformat(api_expires.replace('Z', '+00:00'))
+        b = dt.datetime.fromisoformat(local_expiry.replace('Z', '+00:00'))
+        if a.tzinfo is None or b.tzinfo is None or a.utcoffset() is None or b.utcoffset() is None:
+            return False
+        return abs((a.astimezone(dt.timezone.utc) - b.astimezone(dt.timezone.utc)).total_seconds()) <= tolerance
+    except (ValueError, TypeError, AttributeError, OverflowError):
+        return False
+
+
 CRITICAL_HEADERS = ('host', 'tailscale-user-login', 'x-forwarded-for', 'x-forwarded-host',
                     'x-forwarded-proto', 'origin', 'sec-fetch-site', 'x-lifeos-client')
 STABLE_ID = re.compile(r'n[A-Za-z0-9]+')
