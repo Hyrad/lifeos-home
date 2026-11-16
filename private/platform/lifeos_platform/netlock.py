@@ -279,6 +279,13 @@ def resolve(host, timeout=2.0, path=VARLINK_RESOLVE):
     return out
 
 
+def connect_order(addresses, per_family=3):
+    """IPv4 first, then IPv6 (hosts without an IPv6 route fail fast with ENETUNREACH), bounded."""
+    v4 = [a for a in addresses if a[0] == socket.AF_INET][:per_family]
+    v6 = [a for a in addresses if a[0] == socket.AF_INET6][:per_family]
+    return v4 + v6
+
+
 def https_transport(host, max_bytes=131072, total_timeout=8.0, connect_timeout=4.0, resolver=resolve, context=None):
     """Return a `transport(method, path, headers, body)` for the verbatim DeviceAuthorization.
     TLS is verified against `host` (system trust store, hostname check), port is always 443."""
@@ -289,7 +296,9 @@ def https_transport(host, max_bytes=131072, total_timeout=8.0, connect_timeout=4
     def transport(method, path, headers, body=None):
         deadline = time.monotonic() + total_timeout
         last = None
-        for fam, addr in resolver(host)[:4]:
+        for fam, addr in connect_order(resolver(host)):
+            if time.monotonic() >= deadline:
+                break
             raw = socket.socket(fam, socket.SOCK_STREAM)
             raw.settimeout(min(connect_timeout, max(0.1, deadline - time.monotonic())))
             try:

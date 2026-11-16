@@ -60,6 +60,15 @@ class ApplyPreconditionTests(unittest.TestCase):
             netlock.https_transport('api.example.test', context=ctx)
 
 
+    def test_connect_order_prefers_ipv4_and_is_bounded(self):
+        import socket as so
+        addrs = [(so.AF_INET6, f'2001:db8::{i}') for i in range(5)] + [(so.AF_INET, f'192.0.2.{i}') for i in range(5)]
+        order = netlock.connect_order(addrs)
+        self.assertEqual([f for f, _ in order], [so.AF_INET] * 3 + [so.AF_INET6] * 3)
+        self.assertEqual(order[0], (so.AF_INET, '192.0.2.0'))
+        self.assertEqual(netlock.connect_order([(so.AF_INET6, '2001:db8::1')]), [(so.AF_INET6, '2001:db8::1')])
+
+
 CHILD = r'''
 import json, socket, sys
 sys.path.insert(0, sys.argv[1])
