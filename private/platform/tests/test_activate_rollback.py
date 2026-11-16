@@ -35,6 +35,7 @@ class FakeHost:
         self.serve = json.loads(json.dumps(BASELINE))
         self.unit_active = False
         self.calls = []
+        self.config_summary = {}
         mod.UNIT_DST = root / 'systemd/user/lifeos-platform.service'
         mod.SOCK = root / 'run/lifeos-platform/platform.sock'
         mod.ROOT = root / 'share/lifeos-platform'
@@ -97,7 +98,7 @@ class FakeHost:
         if str(a[1]).endswith('stage.py'):
             return self.done(args)
         if 'check-config' in a:
-            return self.done(args, out='{}')
+            return self.done(args, out=json.dumps(self.config_summary))
         if str(a[1]).endswith('accept.py'):
             if 'accept-interrupt' in self.faults:
                 os.kill(os.getpid(), signal.SIGINT)
@@ -120,13 +121,21 @@ class RehearsalAlwaysRollsBack(unittest.TestCase):
             signal.signal(s, h)
         self.tmp.cleanup()
 
-    def rehearse(self, *faults, keep=False):
+    def rehearse(self, *faults, keep=False, variant='base', summary=None, creds=None):
         mod = load()
         host = FakeHost(mod, self.root, faults)
+        if summary is not None:
+            host.config_summary = summary
+        mod.CRED_DIR = self.root / 'creds'
+        if creds is not None:
+            mod.CRED_DIR.mkdir(mode=0o700)
+            for name, mode in creds.items():
+                (mod.CRED_DIR / name).write_text('fixture-not-a-credential\n'); (mod.CRED_DIR / name).chmod(mode)
+        self.host = host
         mod.UNIT_SRC = self.root / 'unit.template'
         mod.UNIT_SRC.write_text('[Service]\n')
         mod.SUDO_SERVE = True
-        args = types.SimpleNamespace(port=PORT, release=host.release, evidence=str(self.root / 'ev'), keep=keep)
+        args = types.SimpleNamespace(port=PORT, release=host.release, evidence=str(self.root / 'ev'), keep=keep, unit_variant=variant)
         try:
             rc = mod.activate(args)
         except SystemExit as e:
@@ -209,6 +218,63 @@ class RehearsalAlwaysRollsBack(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertTrue(host.unit_active)
         self.assertIn(f'{HOST}:{PORT}', host.serve['Web'])
+
+
+API_ON = {'resources': {'home': {'enabled': True, 'device_api': True, 'devices': 3}}}
+API_OFF = {'resources': {'home': {'enabled': True, 'device_api': False, 'devices': 1}}}
+GOOD_CREDS = {'tailscale-oauth-id': 0o600, 'tailscale-oauth-secret': 0o600}
+
+
+class UnitVariantPreflight(RehearsalAlwaysRollsBack):
+    def assert_refused_untouched(self, rc, text):
+        self.assertIsInstance(rc, SystemExit)
+        self.assertIn(text, str(rc))
+        self.assertFalse(any(c[:2] == ('systemctl', '--user') and c[2] == 'start' for c in self.host.calls))
+        self.assertFalse(any('serve' in c and '--bg' in c for c in self.host.calls))
+
+    def test_base_unit_refused_when_config_approves_device_api(self):
+        mod, host, rc = self.rehearse(summary=API_ON)
+        self.assert_refused_untouched(rc, 'unit variant is base')
+
+    def test_device_api_variant_refused_without_approving_config(self):
+        mod, host, rc = self.rehearse(variant='device-api', summary=API_OFF, creds=GOOD_CREDS)
+        self.assert_refused_untouched(rc, 'without any enabled resource approving')
+
+    def test_device_api_variant_refused_without_or_with_unsafe_credentials(self):
+        for creds, text in ((None, 'credential directory missing'),
+                            ({'tailscale-oauth-id': 0o600}, 'tailscale-oauth-secret missing'),
+                            ({'tailscale-oauth-id': 0o644, 'tailscale-oauth-secret': 0o600}, 'tailscale-oauth-id unsafe')):
+            with self.subTest(creds=creds):
+                self.tearDown(); self.setUp()
+                mod, host, rc = self.rehearse(variant='device-api', summary=API_ON, creds=creds)
+                self.assert_refused_untouched(rc, text)
+
+    def test_device_api_variant_runs_device_api_acceptance_and_rolls_back(self):
+        mod, host, rc = self.rehearse(variant='device-api', summary=API_ON, creds=GOOD_CREDS)
+        self.assertEqual(rc, 0)
+        self.assert_baseline(mod, host)
+        accept = [c for c in host.calls if str(c[1]).endswith('accept.py')]
+        self.assertEqual(len(accept), 1)
+        self.assertIn('--expect-device-api', accept[0])
+        self.assertEqual(json.loads((self.root / 'ev/preflight.json').read_text())['unit_variant'], 'device-api')
+
+    def test_variant_files_differ_only_by_reviewed_lines(self):
+        base = (DEPLOY / 'lifeos-platform.service').read_text().split('[Unit]', 1)[1].splitlines()
+        api = (DEPLOY / 'lifeos-platform-device-api.service').read_text().split('[Unit]', 1)[1].splitlines()
+        added = [l for l in api if l not in base]
+        removed = [l for l in base if l not in api]
+        self.assertEqual(sorted(removed), sorted([
+            'Description=LifeOS private platform (Unix socket; tailnet via Tailscale Serve, dedicated port)',
+            'RestrictAddressFamilies=AF_UNIX']))
+        self.assertEqual(sorted(added), sorted([
+            'Description=LifeOS private platform with Device API (Unix socket; tailnet via Tailscale Serve, dedicated port)',
+            'LoadCredential=tailscale-oauth-id:%h/.config/lifeos-wine-private/tailscale-oauth-id',
+            'LoadCredential=tailscale-oauth-secret:%h/.config/lifeos-wine-private/tailscale-oauth-secret',
+            'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6',
+            'IPAddressAllow=127.0.0.53/32 192.200.0.0/24 2606:b740:49::/48']))
+        for hardening in ('NoNewPrivileges=yes', 'ProtectSystem=strict', 'ProtectHome=read-only', 'MemoryMax=96M',
+                          'SystemCallFilter=@system-service', 'MemoryDenyWriteExecute=yes', 'IPAddressDeny=any'):
+            self.assertIn(hardening, api)
 
 
 if __name__ == '__main__':

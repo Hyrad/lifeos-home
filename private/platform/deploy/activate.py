@@ -30,6 +30,10 @@ HOME = Path.home()
 UNIT = 'lifeos-platform.service'
 UNIT_DST = HOME / '.config/systemd/user' / UNIT
 UNIT_SRC = Path(__file__).resolve().parent / UNIT
+UNIT_VARIANTS = {'base': Path(__file__).resolve().parent / UNIT,
+                 'device-api': Path(__file__).resolve().parent / 'lifeos-platform-device-api.service'}
+CRED_DIR = HOME / '.config/lifeos-wine-private'
+CRED_FILES = ('tailscale-oauth-id', 'tailscale-oauth-secret')
 SOCK = Path(f'/run/user/{os.getuid()}/lifeos-platform/platform.sock')
 ROOT = HOME / '.local/share/lifeos-platform'
 CONFIG = HOME / '.config/lifeos-platform/platform.json'
@@ -94,10 +98,40 @@ def preflight(a):
     check = run('/usr/bin/python3', '-I', str(Path(a.release) / 'server/run.py'), 'check-config', '--config', str(CONFIG), check=False)
     if check.returncode:
         problems.append('runtime configuration invalid')
+    summary = json.loads(check.stdout or '{}') if not check.returncode else {}
+    wants_api = any(r.get('device_api') and r.get('enabled') for r in summary.get('resources', {}).values())
+    variant = getattr(a, 'unit_variant', 'base')
+    if variant == 'base' and wants_api:
+        problems.append('config approves Device API but unit variant is base (service would refuse to start)')
+    if variant == 'device-api':
+        if not wants_api:
+            problems.append('device-api unit variant without any enabled resource approving the Device API')
+        problems.extend(credential_problems())
     record(a.evidence, 'serve-before.json', cfg)
     record(a.evidence, 'preflight.json', {'serve_sha256': digest, 'problems': problems, 'port': a.port,
+                                          'unit_variant': variant,
                                           'release': Path(a.release).name, 'config_summary': json.loads(check.stdout or '{}')})
     return cfg, problems
+
+
+def credential_problems():
+    """Metadata only: the OAuth files must exist as owner-only regular files. Never read here."""
+    import stat as _stat
+    out = []
+    try:
+        d = CRED_DIR.lstat()
+        if not _stat.S_ISDIR(d.st_mode) or d.st_uid != os.getuid() or d.st_mode & 0o077:
+            out.append('credential directory unsafe')
+    except FileNotFoundError:
+        return ['credential directory missing']
+    for name in CRED_FILES:
+        try:
+            f = (CRED_DIR / name).lstat()
+            if not _stat.S_ISREG(f.st_mode) or f.st_uid != os.getuid() or f.st_mode & 0o077 or f.st_size == 0:
+                out.append(f'credential {name} unsafe or empty')
+        except FileNotFoundError:
+            out.append(f'credential {name} missing')
+    return out
 
 
 def existing_routes(cfg, port):
@@ -250,8 +284,9 @@ def activate(a):
         after = add_handler(a, before)
         record(a.evidence, 'serve-after.json', after)
         time.sleep(1)
+        extra = ('--expect-device-api',) if getattr(a, 'unit_variant', 'base') == 'device-api' else ()
         result = run(sys.executable, str(Path(__file__).parent / 'accept.py'), '--port', str(a.port),
-                     '--host', host_of(before), '--evidence', a.evidence, check=False)
+                     '--host', host_of(before), '--evidence', a.evidence, *extra, check=False)
         record(a.evidence, 'acceptance.log', result.stdout[-20000:] + result.stderr[-4000:])
         routes_after = existing_routes(before, a.port)
         record(a.evidence, 'routes-after.json', routes_after)
@@ -288,10 +323,13 @@ def main():
     p.add_argument('--release')
     p.add_argument('--evidence', required=True)
     p.add_argument('--keep', action='store_true')
+    p.add_argument('--unit-variant', choices=sorted(UNIT_VARIANTS), default='base',
+                   help='base = AF_UNIX only (Stage A); device-api = Stage B with LoadCredential + outbound HTTPS')
     p.add_argument('--sudo-serve', action='store_true', help='prefix only the two Serve changes with sudo -n (run `sudo -v` first)')
     a = p.parse_args()
-    global SUDO_SERVE
+    global SUDO_SERVE, UNIT_SRC
     SUDO_SERVE = a.sudo_serve
+    UNIT_SRC = UNIT_VARIANTS[a.unit_variant]
     if a.cmd == 'preflight':
         _, problems = preflight(a)
         print(json.dumps({'problems': problems}))

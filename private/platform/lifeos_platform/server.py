@@ -16,6 +16,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler
 
+from .device_cache import PositiveDeviceCache
 from . import VERSION
 from . import identity as ident
 from .adapters.wine_supplies import API_PATH as WINE_API, NotionReader
@@ -336,7 +337,9 @@ class Handler(BaseHTTPRequestHandler):
         return {'contract': 'lifeos.health/1', 'service': 'lifeos-platform', 'version': VERSION, 'release': self.server.release,
                 'apps': {a: ('ready' if (e['dist'] / 'index.html').is_file() else 'missing') for a, e in cfg.apps.items()},
                 'domains': {'wine-supplies': 'configured' if self.server.reader else 'not-configured',
-                            'cooking-sessions': self.server.sessions_state(cfg)},
+                            'cooking-sessions': self.server.sessions_state(cfg),
+                            'device-api': self.server.device_api.status() if isinstance(self.server.device_api, PositiveDeviceCache)
+                            else ('configured' if self.server.device_api else 'not-configured')},
                 'recovery': recovery}
 
     do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = do_TRACE = do_CONNECT = handle_any
@@ -362,8 +365,9 @@ def main(argv=None):
     if cfg.device_api_devices:
         if not creds:
             raise SystemExit('Device API approved for a resource but no protected credential directory')
-        device_api = DeviceAuthorization(protected_file(Path(creds) / 'tailscale-oauth-id'),
-                                         protected_file(Path(creds) / 'tailscale-oauth-secret'), cfg.device_api_devices)
+        device_api = PositiveDeviceCache(DeviceAuthorization(protected_file(Path(creds) / 'tailscale-oauth-id'),
+                                                             protected_file(Path(creds) / 'tailscale-oauth-secret'),
+                                                             cfg.device_api_devices))
     sock = Path(args.socket)
     if sock.exists():
         raise SystemExit('Socket already exists; refuse replacement')

@@ -2,6 +2,8 @@
 # dedicated Tailscale Serve HTTPS handler. Template: install via deploy/activate.py, never by hand.
 #
 # Network: AF_UNIX only and no IP access while Wine live data and the Device API are disabled.
+# The AF_UNIX restriction (seccomp) is what enforces this; IPAddressDeny is ignored by the user manager
+# on this host (tested 2026-11-16) and is declared intent only.
 # Enabling either requires an explicitly reviewed variant adding AF_INET/AF_INET6, an IPAddressAllow
 # policy for the fixed provider hosts, and LoadCredential lines for the owner-provisioned files.
 [Unit]

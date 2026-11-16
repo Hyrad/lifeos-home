@@ -41,6 +41,7 @@ def direct_socket(path):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('--host', required=True); p.add_argument('--port', type=int, required=True); p.add_argument('--evidence', required=True)
+    p.add_argument('--expect-device-api', action='store_true')
     a = p.parse_args()
     origin = f'https://{a.host}:{a.port}'
     api = {'X-LifeOS-Client': 'home', 'Sec-Fetch-Site': 'same-origin', 'Accept': 'application/json'}
@@ -72,6 +73,10 @@ def main():
     health = json.loads(body) if s == 200 else {}
     expect('health sessions not writable without recovery gate', health.get('domains', {}).get('cooking-sessions') in ('read-only', 'disabled'), True)
     expect('health wine source not configured', health.get('domains', {}).get('wine-supplies'), 'not-configured')
+    if a.expect_device_api:
+        expect('Device API token obtainable with exactly devices:core:read (in-sandbox egress)', health.get('domains', {}).get('device-api'), 'ok')
+    else:
+        expect('Device API not configured on base unit', health.get('domains', {}).get('device-api'), 'not-configured')
     # Negative cases through the real ingress.
     expect('foreign Origin denied', get(a.host, a.port, 'GET', '/lifeos-home/', {'Origin': 'https://evil.example'})[0], 403)
     expect('cross-site fetch denied', get(a.host, a.port, 'GET', '/lifeos-home/', {'Sec-Fetch-Site': 'cross-site'})[0], 403)
