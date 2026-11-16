@@ -20,6 +20,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -150,39 +151,89 @@ def add_handler(a, before):
     return after
 
 
+def _unit_active():
+    return run('systemctl', '--user', 'is-active', UNIT, check=False).stdout.strip() in ('active', 'activating', 'reloading')
+
+
 def rollback(a, before=None):
-    steps = []
-    cfg, _ = serve_json()
-    web = {k: v for k, v in cfg.get('Web', {}).items() if k.endswith(f':{a.port}')}
-    if web:
-        if any(v.get('Handlers') != {'/': {'Proxy': f'unix:{SOCK}'}} for v in web.values()):
-            raise SystemExit('ROLLBACK REFUSED: port contains a handler that is not the platform socket')
-        serve_change(f'--https={a.port}', 'off')
-        steps.append('serve handler removed')
-    if UNIT_DST.exists():
-        run('systemctl', '--user', 'stop', UNIT, check=False)
-        run('systemctl', '--user', 'disable', UNIT, check=False)
-        UNIT_DST.unlink()
-        run('systemctl', '--user', 'daemon-reload')
-        run('systemctl', '--user', 'reset-failed', UNIT, check=False)
-        steps.append('unit stopped and removed')
-    marker = Path(a.evidence) / 'current-before.json'
-    if marker.exists():
-        previous = json.loads(marker.read_text())['previous']
+    """Best effort per step: a failing step is recorded and the remaining steps still run.
+
+    Order: ingress (Serve handler) first, then unit, then release link. Signals are ignored while
+    rolling back so a second Ctrl-C or a closed terminal cannot leave a half-removed state.
+    Exits non-zero (ROLLBACK INCOMPLETE) unless every invariant is re-verified afterwards.
+    """
+    saved = {s: signal.signal(s, signal.SIG_IGN) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    steps, errors = [], []
+    try:
+        try:
+            cfg, _ = serve_json()
+            web = {k: v for k, v in cfg.get('Web', {}).items() if k.endswith(f':{a.port}')}
+            if web:
+                if any(v.get('Handlers') != {'/': {'Proxy': f'unix:{SOCK}'}} for v in web.values()):
+                    errors.append('serve: port contains a handler that is not the platform socket; NOT removed')
+                else:
+                    serve_change(f'--https={a.port}', 'off')
+                    steps.append('serve handler removed')
+        except Exception as e:
+            errors.append(f'serve: {type(e).__name__}: {e}')
+        if UNIT_DST.exists() or _unit_active():
+            for cmd in (('stop', UNIT), ('disable', UNIT)):
+                r = run('systemctl', '--user', *cmd, check=False)
+                if r.returncode and cmd[0] == 'stop':
+                    errors.append(f'unit: stop exit {r.returncode}')
+            try:
+                UNIT_DST.unlink(missing_ok=True)
+            except OSError as e:
+                errors.append(f'unit file: {e}')
+            if run('systemctl', '--user', 'daemon-reload', check=False).returncode:
+                errors.append('unit: daemon-reload failed')
+            run('systemctl', '--user', 'reset-failed', UNIT, check=False)
+            steps.append('unit stopped and removed')
+        marker = Path(a.evidence) / 'current-before.json'
+        if marker.exists():
+            try:
+                previous = json.loads(marker.read_text())['previous']
+                current = ROOT / 'current'
+                if current.is_symlink():
+                    current.unlink()
+                if previous:
+                    current.symlink_to(previous)
+                steps.append('current release link restored' if previous else 'current release link removed')
+            except Exception as e:
+                errors.append(f'release link: {type(e).__name__}: {e}')
+        try:
+            final, digest = serve_json()
+            baseline = before if before is not None else json.loads((Path(a.evidence) / 'serve-before.json').read_text())
+            serve_ok = final == baseline
+        except Exception as e:
+            errors.append(f'verify serve: {type(e).__name__}: {e}')
+            serve_ok, digest = False, None
         current = ROOT / 'current'
-        if current.is_symlink():
-            current.unlink()
-        if previous:
-            current.symlink_to(previous)
-        steps.append('current release link restored' if previous else 'current release link removed')
-    final, digest = serve_json()
-    baseline = before if before is not None else json.loads((Path(a.evidence) / 'serve-before.json').read_text())
-    ok = final == baseline and not SOCK.exists()
-    record(a.evidence, 'rollback.json', {'steps': steps, 'serve_equals_baseline': final == baseline,
-                                         'serve_sha256': digest, 'socket_absent': not SOCK.exists()})
-    if not ok:
-        raise SystemExit('ROLLBACK INCOMPLETE: see rollback.json')
-    return steps
+        link_ok = True  # no marker -> install_and_start never touched the link
+        if marker.exists():
+            try:
+                prev = json.loads(marker.read_text())['previous']
+                link_ok = (current.is_symlink() and os.readlink(current) == prev) if prev else not current.is_symlink()
+            except Exception:
+                link_ok = False
+        checks = {'serve_equals_baseline': serve_ok, 'socket_absent': not SOCK.exists(),
+                  'unit_file_absent': not UNIT_DST.exists(), 'unit_inactive': not _unit_active(),
+                  'release_link_restored': link_ok}
+        record(a.evidence, 'rollback.json', {'steps': steps, 'errors': errors, 'serve_sha256': digest, **checks})
+        if errors or not all(checks.values()):
+            raise SystemExit('ROLLBACK INCOMPLETE: see rollback.json; manual procedure in the PLATFORM-03 manifest')
+        return steps
+    finally:
+        for s, h in saved.items():
+            signal.signal(s, h)
+
+
+class Interrupted(Exception):
+    pass
+
+
+def _on_signal(signum, frame):
+    raise Interrupted(f'signal {signal.Signals(signum).name}')
 
 
 def activate(a):
@@ -191,6 +242,9 @@ def activate(a):
         raise SystemExit('preflight failed: ' + '; '.join(problems))
     routes_before = existing_routes(before, a.port)
     record(a.evidence, 'routes-before.json', routes_before)
+    # From here on any exit path (error, Ctrl-C, SIGTERM, SIGHUP from a closed terminal) rolls back.
+    for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(s, _on_signal)
     try:
         install_and_start(a)
         after = add_handler(a, before)
@@ -205,8 +259,17 @@ def activate(a):
             raise RuntimeError('existing routes changed')
         if result.returncode:
             raise RuntimeError('acceptance failed')
-    except Exception as e:
-        record(a.evidence, 'activation-failure.json', {'error': str(e)})
+        # Close the signal window before leaving the protected block: a rehearsal goes straight to
+        # rollback with signals ignored; a kept activation returns signals to their defaults.
+        for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(s, signal.SIG_DFL if a.keep else signal.SIG_IGN)
+    except BaseException as e:  # includes Interrupted, KeyboardInterrupt and SystemExit
+        for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(s, signal.SIG_IGN)
+        try:
+            record(a.evidence, 'activation-failure.json', {'error': f'{type(e).__name__}: {e}'})
+        except Exception:
+            pass
         steps = rollback(a, before)
         print(json.dumps({'result': 'ROLLED_BACK', 'reason': str(e), 'rollback': steps}))
         return 1
