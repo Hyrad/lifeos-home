@@ -16,10 +16,15 @@ def main(argv=None):
     b = sub.add_parser('backup'); b.add_argument('--config', required=True); b.add_argument('--dest', required=True); b.add_argument('--recipient', required=True)
     d = sub.add_parser('drill'); d.add_argument('--config', required=True); d.add_argument('--dest', required=True); d.add_argument('--gnupghome', required=True)
     st = sub.add_parser('recovery-status'); st.add_argument('--config', required=True)
+    dc = sub.add_parser('device-check'); dc.add_argument('--config', required=True)
     sub.add_parser('version')
     a = p.parse_args(argv)
     if a.cmd == 'serve':
         return server.main(['--config', a.config, '--socket', a.socket] + (['--release', a.release] if a.release else []))
+    if a.cmd == 'device-check':
+        from . import device_check
+        out, rc = device_check.run(a.config)
+        print(json.dumps(out, indent=1)); return rc
     if a.cmd == 'version':
         print(VERSION); return 0
     cfg = config.load(a.config)

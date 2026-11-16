@@ -17,6 +17,7 @@ import time
 from http.server import BaseHTTPRequestHandler
 
 from .device_cache import PositiveDeviceCache
+from . import netlock
 from . import VERSION
 from . import identity as ident
 from .adapters.wine_supplies import API_PATH as WINE_API, NotionReader
@@ -339,7 +340,8 @@ class Handler(BaseHTTPRequestHandler):
                 'domains': {'wine-supplies': 'configured' if self.server.reader else 'not-configured',
                             'cooking-sessions': self.server.sessions_state(cfg),
                             'device-api': self.server.device_api.status() if isinstance(self.server.device_api, PositiveDeviceCache)
-                            else ('configured' if self.server.device_api else 'not-configured')},
+                            else ('configured' if self.server.device_api else 'not-configured'),
+                            'egress': ('tcp-443-only' if getattr(self.server, 'egress', None) else 'none')},
                 'recovery': recovery}
 
     do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = do_TRACE = do_CONNECT = handle_any
@@ -362,19 +364,32 @@ def main(argv=None):
         token = protected_file(Path(creds) / 'notion-token')
         if not token.startswith(('ntn_', 'secret_')) or len(token) < 25 or any(c.isspace() for c in token):
             raise SystemExit('Invalid service credential')
+    egress = None
     if cfg.device_api_devices:
         if not creds:
             raise SystemExit('Device API approved for a resource but no protected credential directory')
+        if token:
+            # Stage C: the Wine reader still resolves names over UDP, which the egress lock forbids.
+            raise SystemExit('Wine reader is not yet adapted to the egress lock; refuse to start')
+        # Fail closed: outbound IP is permitted only after the lock is in place and self-tested.
+        try:
+            egress = netlock.apply()
+        except netlock.NetlockError as e:
+            raise SystemExit(f'egress lock unavailable: {e}') from None
         device_api = PositiveDeviceCache(DeviceAuthorization(protected_file(Path(creds) / 'tailscale-oauth-id'),
                                                              protected_file(Path(creds) / 'tailscale-oauth-secret'),
-                                                             cfg.device_api_devices))
+                                                             cfg.device_api_devices,
+                                                             transport=netlock.https_transport('api.tailscale.com')))
     sock = Path(args.socket)
     if sock.exists():
         raise SystemExit('Socket already exists; refuse replacement')
     release = args.release or Path(__file__).resolve().parents[2].name  # .../releases/<name>/server/lifeos_platform
     with PlatformServer(str(sock), args.config, token, device_api, release) as server:
+        server.egress = egress
         log('start', version=VERSION, release=server.release,
-            resources=sorted(k for k, v in cfg.resources.items() if v.enabled))
+            resources=sorted(k for k, v in cfg.resources.items() if v.enabled),
+            egress=(f"tcp-{'/'.join(map(str, egress['tcp_connect_ports']))}-only landlock-abi-{egress['landlock_abi']}"
+                    if egress else 'none'))
         try:
             server.serve_forever()
         finally:

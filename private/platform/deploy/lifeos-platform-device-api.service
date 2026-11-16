@@ -7,15 +7,16 @@
 #     $CREDENTIALS_DIRECTORY and keeps tokens in memory only.
 #   * AF_INET/AF_INET6 for outbound HTTPS to api.tailscale.com.
 #
-# EGRESS LIMITS — what is and is not enforced (tested on the IdeaPad 2026-11-16, systemd 259):
-#   * ENFORCED in code: only api.tailscale.com over TLS (certificate-verified), only
-#     POST /api/v2/oauth/token and GET /api/v2/device/<approved StableID>.
-#   * NOT ENFORCED: IPAddressDeny/IPAddressAllow are silently ignored by the unprivileged user
-#     manager (eBPF unavailable); a transient unit with these settings still reached 1.1.1.1:443 and
-#     127.0.0.1:4173. They are kept only as declared intent (and would take effect under a system
-#     manager). Do not treat them as a network boundary. RestrictAddressFamilies IS enforced (seccomp).
-#   Allowed blocks = where api.tailscale.com resolved on 2026-11-16 (192.200.0.0/24, 2606:b740:49::/48)
-#   plus the systemd-resolved stub 127.0.0.53.
+# EGRESS ENFORCEMENT (tested inside this exact sandbox on the IdeaPad, 2026-11-16, kernel 7.0, systemd 259):
+#   1. In-process lock, applied before any thread/socket, self-tested, service refuses to start if absent
+#      (lifeos_platform/netlock.py): Landlock ABI>=4 TCP connect to port 443 only, TCP bind denied,
+#      abstract-unix/signal scoping; seccomp socket() = AF_UNIX or plain TCP only (MPTCP, SCTP, UDP,
+#      raw refused), io_uring_setup refused. DNS goes over systemd-resolved varlink (AF_UNIX), not UDP.
+#   2. Code: only api.tailscale.com, TLS certificate + hostname verified, only POST /api/v2/oauth/token
+#      and GET /api/v2/device/<approved StableID>.
+#   3. seccomp RestrictAddressFamilies (below) - enforced.
+#   NOT enforced here: IPAddressDeny/IPAddressAllow (ignored by the unprivileged user manager; kept as
+#   declared intent only). Residual: TCP to ANY host on port 443, and AF_UNIX path sockets.
 [Unit]
 Description=LifeOS private platform with Device API (Unix socket; tailnet via Tailscale Serve, dedicated port)
 StartLimitIntervalSec=120
@@ -50,7 +51,7 @@ ProtectHome=read-only
 ReadWritePaths=%h/.local/state/lifeos-platform
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 IPAddressDeny=any
-IPAddressAllow=127.0.0.53/32 192.200.0.0/24 2606:b740:49::/48
+IPAddressAllow=192.200.0.0/24 2606:b740:49::/48
 LockPersonality=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes

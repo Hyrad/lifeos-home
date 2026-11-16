@@ -75,8 +75,10 @@ def main():
     expect('health wine source not configured', health.get('domains', {}).get('wine-supplies'), 'not-configured')
     if a.expect_device_api:
         expect('Device API token obtainable with exactly devices:core:read (in-sandbox egress)', health.get('domains', {}).get('device-api'), 'ok')
+        expect('egress lock active (TCP 443 only, no UDP/MPTCP/SCTP)', health.get('domains', {}).get('egress'), 'tcp-443-only')
     else:
         expect('Device API not configured on base unit', health.get('domains', {}).get('device-api'), 'not-configured')
+        expect('no egress on base unit', health.get('domains', {}).get('egress'), 'none')
     # Negative cases through the real ingress.
     expect('foreign Origin denied', get(a.host, a.port, 'GET', '/lifeos-home/', {'Origin': 'https://evil.example'})[0], 403)
     expect('cross-site fetch denied', get(a.host, a.port, 'GET', '/lifeos-home/', {'Sec-Fetch-Site': 'cross-site'})[0], 403)

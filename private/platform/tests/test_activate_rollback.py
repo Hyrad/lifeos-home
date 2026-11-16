@@ -271,7 +271,7 @@ class UnitVariantPreflight(RehearsalAlwaysRollsBack):
             'LoadCredential=tailscale-oauth-id:%h/.config/lifeos-wine-private/tailscale-oauth-id',
             'LoadCredential=tailscale-oauth-secret:%h/.config/lifeos-wine-private/tailscale-oauth-secret',
             'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6',
-            'IPAddressAllow=127.0.0.53/32 192.200.0.0/24 2606:b740:49::/48']))
+            'IPAddressAllow=192.200.0.0/24 2606:b740:49::/48']))
         for hardening in ('NoNewPrivileges=yes', 'ProtectSystem=strict', 'ProtectHome=read-only', 'MemoryMax=96M',
                           'SystemCallFilter=@system-service', 'MemoryDenyWriteExecute=yes', 'IPAddressDeny=any'):
             self.assertIn(hardening, api)
