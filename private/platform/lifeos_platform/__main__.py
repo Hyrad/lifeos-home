@@ -17,7 +17,6 @@ def main(argv=None):
     d = sub.add_parser('drill'); d.add_argument('--config', required=True); d.add_argument('--dest', required=True); d.add_argument('--gnupghome', required=True)
     st = sub.add_parser('recovery-status'); st.add_argument('--config', required=True)
     dc = sub.add_parser('device-check'); dc.add_argument('--config', required=True)
-    vr = sub.add_parser('verify-release'); vr.add_argument('--release', required=True); vr.add_argument('--pin', required=True)
     hp = sub.add_parser('health-probe'); hp.add_argument('--config', required=True)
     sub.add_parser('version')
     a = p.parse_args(argv)
@@ -27,13 +26,6 @@ def main(argv=None):
         from . import device_check
         out, rc = device_check.run(a.config)
         print(json.dumps(out, indent=1)); return rc
-    if a.cmd == 'verify-release':
-        from . import release_check
-        try:
-            print(json.dumps(release_check.verify(a.release, a.pin))); return 0
-        except (release_check.ReleaseCheckError, OSError, ValueError) as e:
-            print(json.dumps({'release_ok': False, 'reason': str(e) if isinstance(e, release_check.ReleaseCheckError) else type(e).__name__}))
-            return 1
     if a.cmd == 'health-probe':
         from . import health_probe
         out = health_probe.probe(a.config)

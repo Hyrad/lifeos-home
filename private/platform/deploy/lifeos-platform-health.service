@@ -1,8 +1,12 @@
 # PLATFORM-04: periodic health probe of the production gateway (run by lifeos-platform-health.timer).
-# Checks the security invariants through the real Serve ingress; failure is logged at error priority
-# (journalctl --user -u lifeos-platform-health -p err). Read-only; changes nothing.
+# READ-ONLY OBSERVER: one HTTPS GET of the health endpoint through Serve; exit 0 healthy / 1 unhealthy, logged to
+# the journal (failures at priority err). It cannot change policy or restart anything:
+#   * no OnFailure=/ExecStartPost=/ExecStopPost= hooks; the timer only starts this oneshot;
+#   * filesystem read-only (ProtectSystem=strict, ProtectHome=read-only, no ReadWritePaths);
+#   * no AF_UNIX: cannot reach the systemd/D-Bus user bus (also InaccessiblePaths), so no systemctl/restart;
+#   * no capabilities, no privilege gain, no namespaces, native syscalls only.
 [Unit]
-Description=LifeOS private platform health probe
+Description=LifeOS private platform health probe (read-only)
 After=lifeos-platform.service
 
 [Service]
@@ -10,11 +14,24 @@ Type=oneshot
 ExecStart=/usr/bin/python3 -I %h/.local/share/lifeos-platform/current/server/run.py health-probe --config %h/.config/lifeos-platform/platform.json
 TimeoutStartSec=30
 NoNewPrivileges=yes
+CapabilityBoundingSet=
 PrivateTmp=yes
+PrivateDevices=yes
 ProtectSystem=strict
 ProtectHome=read-only
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-MemoryMax=64M
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+InaccessiblePaths=-%t/bus -%t/systemd -/run/dbus -/run/systemd/private
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
-SyslogLevelPrefix=no
+MemoryMax=64M
+TasksMax=8
+UMask=0077

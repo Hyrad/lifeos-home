@@ -162,6 +162,47 @@ class FailClosedStartupTests(unittest.TestCase):
                 srv.main(['--config', str(self.config), '--socket', str(self.sock)])
             lock.assert_not_called(); server.assert_not_called()
 
+    def test_missing_or_unsafe_credentials_refuse_start_before_lock_or_socket(self):
+        creds = Path(os.environ['CREDENTIALS_DIRECTORY'])
+        for case in ('missing', 'unsafe'):
+            with self.subTest(case=case):
+                f = creds / 'tailscale-oauth-secret'
+                if case == 'missing':
+                    f.unlink()
+                else:
+                    f.write_text('fixture\n'); f.chmod(0o644)
+                with patch.object(netlock, 'apply', return_value={'landlock_abi': 8, 'tcp_connect_ports': [443]}), \
+                        patch.object(srv, 'PlatformServer') as server:
+                    with self.assertRaises((SystemExit, ValueError, FileNotFoundError)):
+                        srv.main(['--config', str(self.config), '--socket', str(self.sock)])
+                    server.assert_not_called()
+                f.write_text('fixture-not-a-credential\n'); f.chmod(0o600)
+        self.assertFalse(self.sock.exists())
+
+    def test_invalid_or_unsafe_policy_refuses_start(self):
+        for case in ('json', 'mode', 'unknown-key'):
+            with self.subTest(case=case):
+                good = self.config.read_text()
+                if case == 'json':
+                    self.config.write_text('{not json')
+                elif case == 'mode':
+                    self.config.chmod(0o644)
+                else:
+                    c = json.loads(good); c['extra'] = 1; self.config.write_text(json.dumps(c))
+                with patch.object(netlock, 'apply') as lock, patch.object(srv, 'PlatformServer') as server:
+                    with self.assertRaises(Exception):
+                        srv.main(['--config', str(self.config), '--socket', str(self.sock)])
+                    lock.assert_not_called(); server.assert_not_called()
+                self.config.write_text(good); self.config.chmod(0o600)
+
+    def test_no_credentials_directory_refuses_start(self):
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('CREDENTIALS_DIRECTORY', None)
+            with patch.object(srv, 'PlatformServer') as server:
+                with self.assertRaisesRegex(SystemExit, 'no protected credential directory'):
+                    srv.main(['--config', str(self.config), '--socket', str(self.sock)])
+                server.assert_not_called()
+
     def test_no_device_api_means_no_lock_and_no_ip(self):
         cfg = json.loads(self.config.read_text())
         cfg['resources']['home']['device_api'] = False

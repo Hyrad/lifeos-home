@@ -34,7 +34,10 @@ UNIT_VARIANTS = {'base': Path(__file__).resolve().parent / UNIT,
                  'device-api': Path(__file__).resolve().parent / 'lifeos-platform-device-api.service',
                  'production': Path(__file__).resolve().parent / 'lifeos-platform-production.service'}
 API_VARIANTS = ('device-api', 'production')
-RELEASE_PIN = HOME / '.config/lifeos-platform/release.sha256'
+ANCHOR_DIR = Path('/etc/lifeos-platform')
+RELEASE_PIN = ANCHOR_DIR / 'release.sha256'
+VERIFIER = ANCHOR_DIR / 'verify-release.py'
+ANCHOR_UID = 0
 CRED_DIR = HOME / '.config/lifeos-wine-private'
 CRED_FILES = ('tailscale-oauth-id', 'tailscale-oauth-secret')
 SOCK = Path(f'/run/user/{os.getuid()}/lifeos-platform/platform.sock')
@@ -112,9 +115,14 @@ def preflight(a):
         except FileNotFoundError:
             pin = None
             problems.append('release pin missing (production unit would refuse to start)')
+        for anchor in (ANCHOR_DIR, VERIFIER, RELEASE_PIN):
+            try:
+                st_ = anchor.lstat()
+                if st_.st_uid != ANCHOR_UID or st_.st_mode & 0o022 or (anchor != ANCHOR_DIR and not anchor.is_file()):
+                    problems.append(f'trust anchor {anchor.name} not root-owned read-only')
+            except FileNotFoundError:
+                problems.append(f'trust anchor {anchor.name} missing')
         if pin is not None:
-            if RELEASE_PIN.stat().st_mode & 0o077:
-                problems.append('release pin not owner-only')
             try:
                 manifest_sha = hashlib.sha256((Path(a.release) / 'manifest.json').read_bytes()).hexdigest()
             except FileNotFoundError:
