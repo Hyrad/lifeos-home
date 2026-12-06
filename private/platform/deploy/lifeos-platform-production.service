@@ -1,0 +1,58 @@
+# LifeOS private platform — PLATFORM-04 PRODUCTION unit (persistent, enabled at boot via lingering user manager).
+# Install ONLY via the PLATFORM-04 deploy procedure (deploy/activate.py --unit-variant production), never by hand.
+#
+# Differs from lifeos-platform-device-api.service ONLY by:
+#   * ExecStartPre: the release must match the owner-pinned manifest SHA256 in
+#     ~/.config/lifeos-platform/release.sha256 (0600) and be complete and read-only; otherwise it never starts.
+#   * Restart/start-limit tuned for unattended operation: on-failure, 5 s apart, at most 5 starts per 10 min;
+#     after that the unit stays failed and the Serve handler answers 502 (fail closed) until an owner acts.
+#   * TimeoutStartSec bounds a hung start.
+# All sandboxing, the egress lock, credentials and the network surface are identical to the reviewed Stage B unit.
+[Unit]
+Description=LifeOS private platform (production; Device API; Unix socket via Tailscale Serve :10002)
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/lifeos-platform
+RuntimeDirectory=lifeos-platform
+RuntimeDirectoryMode=0700
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+LoadCredential=tailscale-oauth-id:%h/.config/lifeos-wine-private/tailscale-oauth-id
+LoadCredential=tailscale-oauth-secret:%h/.config/lifeos-wine-private/tailscale-oauth-secret
+ExecStartPre=/usr/bin/python3 -I %h/.local/share/lifeos-platform/current/server/run.py verify-release --release %h/.local/share/lifeos-platform/current --pin %h/.config/lifeos-platform/release.sha256
+ExecStart=/usr/bin/python3 -I %h/.local/share/lifeos-platform/current/server/run.py serve --config %h/.config/lifeos-platform/platform.json --socket %t/lifeos-platform/platform.sock
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=60
+
+MemoryHigh=64M
+MemoryMax=96M
+MemorySwapMax=16M
+TasksMax=32
+CPUQuota=50%
+LimitNOFILE=256
+LimitCORE=0
+
+NoNewPrivileges=yes
+UMask=0077
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.local/state/lifeos-platform
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=192.200.0.0/24 2606:b740:49::/48
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+MemoryDenyWriteExecute=yes
+RestrictNamespaces=yes
+
+[Install]
+WantedBy=default.target

@@ -31,7 +31,10 @@ UNIT = 'lifeos-platform.service'
 UNIT_DST = HOME / '.config/systemd/user' / UNIT
 UNIT_SRC = Path(__file__).resolve().parent / UNIT
 UNIT_VARIANTS = {'base': Path(__file__).resolve().parent / UNIT,
-                 'device-api': Path(__file__).resolve().parent / 'lifeos-platform-device-api.service'}
+                 'device-api': Path(__file__).resolve().parent / 'lifeos-platform-device-api.service',
+                 'production': Path(__file__).resolve().parent / 'lifeos-platform-production.service'}
+API_VARIANTS = ('device-api', 'production')
+RELEASE_PIN = HOME / '.config/lifeos-platform/release.sha256'
 CRED_DIR = HOME / '.config/lifeos-wine-private'
 CRED_FILES = ('tailscale-oauth-id', 'tailscale-oauth-secret')
 SOCK = Path(f'/run/user/{os.getuid()}/lifeos-platform/platform.sock')
@@ -103,7 +106,23 @@ def preflight(a):
     variant = getattr(a, 'unit_variant', 'base')
     if variant == 'base' and wants_api:
         problems.append('config approves Device API but unit variant is base (service would refuse to start)')
-    if variant == 'device-api':
+    if variant == 'production':
+        try:
+            pin = RELEASE_PIN.read_text().strip()
+        except FileNotFoundError:
+            pin = None
+            problems.append('release pin missing (production unit would refuse to start)')
+        if pin is not None:
+            if RELEASE_PIN.stat().st_mode & 0o077:
+                problems.append('release pin not owner-only')
+            try:
+                manifest_sha = hashlib.sha256((Path(a.release) / 'manifest.json').read_bytes()).hexdigest()
+            except FileNotFoundError:
+                manifest_sha = None
+                problems.append('release manifest missing')
+            if manifest_sha is not None and pin != manifest_sha:
+                problems.append('release pin does not match the release manifest')
+    if variant in API_VARIANTS:
         if not wants_api:
             problems.append('device-api unit variant without any enabled resource approving the Device API')
         problems.extend(credential_problems())
@@ -284,7 +303,7 @@ def activate(a):
         after = add_handler(a, before)
         record(a.evidence, 'serve-after.json', after)
         time.sleep(1)
-        extra = ('--expect-device-api',) if getattr(a, 'unit_variant', 'base') == 'device-api' else ()
+        extra = ('--expect-device-api',) if getattr(a, 'unit_variant', 'base') in API_VARIANTS else ()
         result = run(sys.executable, str(Path(__file__).parent / 'accept.py'), '--port', str(a.port),
                      '--host', host_of(before), '--evidence', a.evidence, *extra, check=False)
         record(a.evidence, 'acceptance.log', result.stdout[-20000:] + result.stderr[-4000:])
@@ -324,7 +343,7 @@ def main():
     p.add_argument('--evidence', required=True)
     p.add_argument('--keep', action='store_true')
     p.add_argument('--unit-variant', choices=sorted(UNIT_VARIANTS), default='base',
-                   help='base = AF_UNIX only (Stage A); device-api = Stage B with LoadCredential + outbound HTTPS')
+                   help='base = AF_UNIX only (Stage A); device-api = Stage B; production = device-api + start-time release pin')
     p.add_argument('--sudo-serve', action='store_true', help='prefix only the two Serve changes with sudo -n (run `sudo -v` first)')
     a = p.parse_args()
     global SUDO_SERVE, UNIT_SRC

@@ -41,7 +41,7 @@ class FakeHost:
         mod.ROOT = root / 'share/lifeos-platform'
         mod.CONFIG = root / 'config/platform.json'
         mod.STATE = root / 'state'
-        (mod.ROOT / 'releases/R1').mkdir(parents=True)
+        (mod.ROOT / 'releases/R1').mkdir(parents=True, exist_ok=True)
         self.release = str(mod.ROOT / 'releases/R1')
         mod.existing_routes = lambda cfg, port: {'https://HOST:10000/': [200, 'abc']}
         mod.time.sleep = lambda s: None

@@ -1,0 +1,20 @@
+# PLATFORM-04: periodic health probe of the production gateway (run by lifeos-platform-health.timer).
+# Checks the security invariants through the real Serve ingress; failure is logged at error priority
+# (journalctl --user -u lifeos-platform-health -p err). Read-only; changes nothing.
+[Unit]
+Description=LifeOS private platform health probe
+After=lifeos-platform.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I %h/.local/share/lifeos-platform/current/server/run.py health-probe --config %h/.config/lifeos-platform/platform.json
+TimeoutStartSec=30
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=64M
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+SyslogLevelPrefix=no
