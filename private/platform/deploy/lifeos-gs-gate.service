@@ -1,0 +1,53 @@
+# LifeOS authenticating gate for Game Shelf (first functional pass). Own origin: Tailscale Serve :443 -> this unix socket.
+# Same trust anchor, sandbox, egress lock and Device API code as the production gateway (shared release); egress limited
+# to TCP 443 (Device API) and the loopback upstream port 4317. No Notion credential. Forwards to the unmodified Game Shelf
+# on 127.0.0.1:4317 with Host/Origin rewritten to loopback after authentication + device policy (game-shelf-gate.json).
+[Unit]
+Description=LifeOS gate for Game Shelf (own origin; Tailscale Serve :443 -> unix socket)
+After=lifeos-game-shelf.service
+Wants=lifeos-game-shelf.service
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/lifeos-platform
+RuntimeDirectory=lifeos-gs-gate
+RuntimeDirectoryMode=0700
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+LoadCredential=tailscale-oauth-id:%h/.config/lifeos-wine-private/tailscale-oauth-id
+LoadCredential=tailscale-oauth-secret:%h/.config/lifeos-wine-private/tailscale-oauth-secret
+ExecStartPre=+/usr/bin/python3 -I /etc/lifeos-platform/verify-release.py --anchor-owner root --release %h/.local/share/lifeos-platform/current --pin /etc/lifeos-platform/release.sha256
+ExecStart=/usr/bin/python3 -I %h/.local/share/lifeos-platform/current/server/run.py gate --config %h/.config/lifeos-platform/game-shelf-gate.json --socket %t/lifeos-gs-gate/gate.sock
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=60
+
+MemoryHigh=64M
+MemoryMax=96M
+MemorySwapMax=16M
+TasksMax=32
+CPUQuota=50%
+LimitNOFILE=256
+LimitCORE=0
+
+NoNewPrivileges=yes
+UMask=0077
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=192.200.0.0/24 2606:b740:49::/48
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+MemoryDenyWriteExecute=yes
+RestrictNamespaces=yes
+
+[Install]
+WantedBy=default.target

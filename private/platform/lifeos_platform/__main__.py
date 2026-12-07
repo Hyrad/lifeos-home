@@ -18,6 +18,7 @@ def main(argv=None):
     st = sub.add_parser('recovery-status'); st.add_argument('--config', required=True)
     dc = sub.add_parser('device-check'); dc.add_argument('--config', required=True)
     hp = sub.add_parser('health-probe'); hp.add_argument('--config', required=True)
+    gt = sub.add_parser('gate'); gt.add_argument('--config', required=True); gt.add_argument('--socket', required=True)
     sub.add_parser('version')
     a = p.parse_args(argv)
     if a.cmd == 'serve':
@@ -30,6 +31,9 @@ def main(argv=None):
         from . import health_probe
         out = health_probe.probe(a.config)
         print(json.dumps(out, sort_keys=True)); return 0 if out['healthy'] else 1
+    if a.cmd == 'gate':
+        from . import gate
+        return gate.main(['--config', a.config, '--socket', a.socket])
     if a.cmd == 'version':
         print(VERSION); return 0
     cfg = config.load(a.config)
