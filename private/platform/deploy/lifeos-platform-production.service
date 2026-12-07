@@ -13,7 +13,9 @@
 #   * Restart/start-limit tuned for unattended operation: on-failure, 5 s apart, at most 5 starts per 10 min;
 #     after that the unit stays failed and the Serve handler answers 502 (fail closed) until an owner acts.
 #   * TimeoutStartSec bounds a hung start.
-# All sandboxing, the egress lock, credentials and the network surface are identical to the reviewed Stage B unit.
+# Also loads the existing read-only Notion token (Wine supplies reader). It is read by the service ONLY when the policy
+# enables the Wine resource with a source pin; otherwise it is never opened. Sandbox, egress lock and network surface
+# are otherwise identical to the reviewed Stage B unit.
 [Unit]
 Description=LifeOS private platform (production; Device API; Unix socket via Tailscale Serve :10002)
 StartLimitIntervalSec=600
@@ -28,6 +30,7 @@ Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
 LoadCredential=tailscale-oauth-id:%h/.config/lifeos-wine-private/tailscale-oauth-id
 LoadCredential=tailscale-oauth-secret:%h/.config/lifeos-wine-private/tailscale-oauth-secret
+LoadCredential=notion-token:%h/.config/lifeos-wine-private/notion-token
 ExecStartPre=+/usr/bin/python3 -I /etc/lifeos-platform/verify-release.py --anchor-owner root --release %h/.local/share/lifeos-platform/current --pin /etc/lifeos-platform/release.sha256
 ExecStart=/usr/bin/python3 -I %h/.local/share/lifeos-platform/current/server/run.py serve --config %h/.config/lifeos-platform/platform.json --socket %t/lifeos-platform/platform.sock
 Restart=on-failure

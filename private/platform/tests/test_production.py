@@ -218,6 +218,7 @@ class ProductionVariantTests(tar.RehearsalAlwaysRollsBack):
         self.assertEqual(sorted(l for l in b if l not in a), sorted([
             'Description=LifeOS private platform (production; Device API; Unix socket via Tailscale Serve :10002)',
             'StartLimitIntervalSec=600', 'RestartSec=5', 'TimeoutStartSec=60',
+            'LoadCredential=notion-token:%h/.config/lifeos-wine-private/notion-token',
             'ExecStartPre=+/usr/bin/python3 -I /etc/lifeos-platform/verify-release.py --anchor-owner root '
             '--release %h/.local/share/lifeos-platform/current --pin /etc/lifeos-platform/release.sha256']))
 

@@ -150,17 +150,38 @@ class FailClosedStartupTests(unittest.TestCase):
                 srv.main(['--config', str(self.config), '--socket', str(self.sock)])
         self.assertEqual(order, ['lock', 'transport:api.tailscale.com', 'server'])
 
-    def test_wine_with_device_api_refused_until_reader_adapted(self):
+    def test_wine_with_device_api_runs_under_the_lock_with_locked_transport(self):
         cfg = json.loads(self.config.read_text())
         cfg['resources']['wine']['enabled'] = True
         cfg['wine_source'] = {'source_page': 'a' * 32, 'source_parent': 'b' * 32}
         write_config(self.config, cfg)
         creds = Path(os.environ['CREDENTIALS_DIRECTORY'])
         (creds / 'notion-token').write_text('ntn_' + 'x' * 40 + '\n'); (creds / 'notion-token').chmod(0o600)
-        with patch.object(netlock, 'apply') as lock, patch.object(srv, 'PlatformServer') as server:
-            with self.assertRaisesRegex(SystemExit, 'not yet adapted to the egress lock'):
+        order = []
+        reader = type('R', (), {'transport': None})()
+        fake_server = type('S', (), {'reader': reader, 'release': 'r', 'egress': None,
+                                     '__enter__': lambda self: self, '__exit__': lambda self, *a: None,
+                                     'serve_forever': lambda self: (_ for _ in ()).throw(KeyboardInterrupt())})()
+        with patch.object(netlock, 'apply', side_effect=lambda: order.append('lock') or {'landlock_abi': 8, 'tcp_connect_ports': [443]}), \
+                patch.object(netlock, 'https_transport', side_effect=lambda host, **k: order.append(f'transport:{host}') or (lambda *a: None)), \
+                patch.object(srv, 'PlatformServer', side_effect=lambda *a, **k: order.append('server') or fake_server):
+            with self.assertRaises(KeyboardInterrupt):
                 srv.main(['--config', str(self.config), '--socket', str(self.sock)])
-            lock.assert_not_called(); server.assert_not_called()
+        self.assertEqual(order, ['lock', 'transport:api.tailscale.com', 'server', 'transport:api.notion.com'])
+        self.assertTrue(callable(reader.transport))
+
+    def test_wine_without_device_api_still_locks_before_any_egress(self):
+        cfg = json.loads(self.config.read_text())
+        cfg['resources']['home']['device_api'] = False
+        cfg['resources']['wine']['enabled'] = True
+        cfg['wine_source'] = {'source_page': 'a' * 32, 'source_parent': 'b' * 32}
+        write_config(self.config, cfg)
+        creds = Path(os.environ['CREDENTIALS_DIRECTORY'])
+        (creds / 'notion-token').write_text('ntn_' + 'x' * 40 + '\n'); (creds / 'notion-token').chmod(0o600)
+        with patch.object(netlock, 'apply', side_effect=netlock.NetlockError('no landlock')), patch.object(srv, 'PlatformServer') as server:
+            with self.assertRaisesRegex(SystemExit, 'egress lock unavailable'):
+                srv.main(['--config', str(self.config), '--socket', str(self.sock)])
+            server.assert_not_called()
 
     def test_missing_or_unsafe_credentials_refuse_start_before_lock_or_socket(self):
         creds = Path(os.environ['CREDENTIALS_DIRECTORY'])

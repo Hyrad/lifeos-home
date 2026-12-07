@@ -365,17 +365,16 @@ def main(argv=None):
         if not token.startswith(('ntn_', 'secret_')) or len(token) < 25 or any(c.isspace() for c in token):
             raise SystemExit('Invalid service credential')
     egress = None
-    if cfg.device_api_devices:
-        if not creds:
-            raise SystemExit('Device API approved for a resource but no protected credential directory')
-        if token:
-            # Stage C: the Wine reader still resolves names over UDP, which the egress lock forbids.
-            raise SystemExit('Wine reader is not yet adapted to the egress lock; refuse to start')
-        # Fail closed: outbound IP is permitted only after the lock is in place and self-tested.
+    if cfg.device_api_devices and not creds:
+        raise SystemExit('Device API approved for a resource but no protected credential directory')
+    if cfg.device_api_devices or token:
+        # Fail closed: outbound IP (Tailscale Device API and/or Wine's Notion reader) is permitted only after the
+        # egress lock is in place and self-tested. Both use UDP-free, TLS-verified transports on port 443.
         try:
             egress = netlock.apply()
         except netlock.NetlockError as e:
             raise SystemExit(f'egress lock unavailable: {e}') from None
+    if cfg.device_api_devices:
         device_api = PositiveDeviceCache(DeviceAuthorization(protected_file(Path(creds) / 'tailscale-oauth-id'),
                                                              protected_file(Path(creds) / 'tailscale-oauth-secret'),
                                                              cfg.device_api_devices,
@@ -386,6 +385,9 @@ def main(argv=None):
     release = args.release or Path(__file__).resolve().parents[2].name  # .../releases/<name>/server/lifeos_platform
     with PlatformServer(str(sock), args.config, token, device_api, release) as server:
         server.egress = egress
+        if server.reader is not None:
+            from .adapters import notion_transport
+            server.reader.transport = notion_transport.make(token)
         log('start', version=VERSION, release=server.release,
             resources=sorted(k for k, v in cfg.resources.items() if v.enabled),
             egress=(f"tcp-{'/'.join(map(str, egress['tcp_connect_ports']))}-only landlock-abi-{egress['landlock_abi']}"
