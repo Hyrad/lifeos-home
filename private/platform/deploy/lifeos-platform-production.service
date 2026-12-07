@@ -6,6 +6,10 @@
 #     /etc/lifeos-platform/release.sha256, root-owned and read-only (installed by the deploy procedure with sudo) —
 #     must confirm the release matches the owner-approved manifest SHA256 and is complete and read-only.
 #     The service user cannot modify the verifier or the pin; any refusal means the gateway never starts.
+#     The '+' prefix runs ONLY this read-only check outside the unit's user namespace (still as the unprivileged user,
+#     never as root): inside the sandbox root is unmapped and root-owned files appear as uid 65534, so ownership could
+#     not be verified strictly there (found by the 2026-12-06 deploy attempt, which failed closed). The gateway process
+#     itself (ExecStart) keeps the full sandbox.
 #   * Restart/start-limit tuned for unattended operation: on-failure, 5 s apart, at most 5 starts per 10 min;
 #     after that the unit stays failed and the Serve handler answers 502 (fail closed) until an owner acts.
 #   * TimeoutStartSec bounds a hung start.
@@ -24,7 +28,7 @@ Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
 LoadCredential=tailscale-oauth-id:%h/.config/lifeos-wine-private/tailscale-oauth-id
 LoadCredential=tailscale-oauth-secret:%h/.config/lifeos-wine-private/tailscale-oauth-secret
-ExecStartPre=/usr/bin/python3 -I /etc/lifeos-platform/verify-release.py --anchor-owner root --release %h/.local/share/lifeos-platform/current --pin /etc/lifeos-platform/release.sha256
+ExecStartPre=+/usr/bin/python3 -I /etc/lifeos-platform/verify-release.py --anchor-owner root --release %h/.local/share/lifeos-platform/current --pin /etc/lifeos-platform/release.sha256
 ExecStart=/usr/bin/python3 -I %h/.local/share/lifeos-platform/current/server/run.py serve --config %h/.config/lifeos-platform/platform.json --socket %t/lifeos-platform/platform.sock
 Restart=on-failure
 RestartSec=5

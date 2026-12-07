@@ -36,6 +36,19 @@ def _sha(path):
     return h.hexdigest()
 
 
+def root_is_mapped():
+    """False inside a user namespace that does not map uid 0 (e.g. a sandboxed user-manager unit), where root-owned
+    files appear as the overflow uid and ownership cannot be verified strictly."""
+    try:
+        for line in Path('/proc/self/uid_map').read_text().splitlines():
+            inside, outside, count = (int(x) for x in line.split())
+            if inside <= 0 < inside + count and outside == 0:
+                return True
+        return False
+    except (OSError, ValueError):
+        return False
+
+
 def check_anchor(path, owner_uid, what):
     try:
         s = Path(path).lstat()
@@ -99,6 +112,8 @@ def main(argv=None):
     try:
         if a.anchor_owner == 'root' and os.getuid() == 0:
             raise Refused('must not run as root')
+        if a.anchor_owner == 'root' and not root_is_mapped():
+            raise Refused('root is not mapped in this namespace (sandboxed); run outside the sandbox (ExecStartPre=+)')
         out = verify(a.release, a.pin, owner, self_path=os.path.realpath(__file__))
     except Refused as e:
         print(json.dumps({'release_ok': False, 'reason': str(e)})); return 1

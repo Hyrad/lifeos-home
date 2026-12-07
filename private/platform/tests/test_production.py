@@ -90,6 +90,12 @@ class VerifierTrustAnchorTests(unittest.TestCase):
         os.chmod(self.rel, 0o700); (self.rel / 'extra.js').unlink(); (self.rel / 'link').symlink_to('apps'); os.chmod(self.rel, 0o500)
         self.refused('symlink')
 
+    def test_root_mapping_detection(self):
+        self.assertTrue(vr.root_is_mapped())  # test runner is outside any user namespace
+        from unittest.mock import patch
+        with patch.object(vr.Path, 'read_text', return_value='      1000       1000          1\n'):
+            self.assertFalse(vr.root_is_mapped())
+
     def test_cli_refuses_running_as_root_mode_with_user_files_and_never_imports_release(self):
         import subprocess
         r = subprocess.run([sys.executable, '-I', str(DEPLOY / 'verify_release.py'), '--anchor-owner', 'root',
@@ -212,7 +218,7 @@ class ProductionVariantTests(tar.RehearsalAlwaysRollsBack):
         self.assertEqual(sorted(l for l in b if l not in a), sorted([
             'Description=LifeOS private platform (production; Device API; Unix socket via Tailscale Serve :10002)',
             'StartLimitIntervalSec=600', 'RestartSec=5', 'TimeoutStartSec=60',
-            'ExecStartPre=/usr/bin/python3 -I /etc/lifeos-platform/verify-release.py --anchor-owner root '
+            'ExecStartPre=+/usr/bin/python3 -I /etc/lifeos-platform/verify-release.py --anchor-owner root '
             '--release %h/.local/share/lifeos-platform/current --pin /etc/lifeos-platform/release.sha256']))
 
     def test_restart_policy_is_bounded(self):
