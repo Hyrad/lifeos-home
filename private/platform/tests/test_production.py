@@ -191,7 +191,8 @@ class ProductionVariantTests(tar.RehearsalAlwaysRollsBack):
                 (anchor / 'verify-release.py').write_text('#'); (anchor / 'verify-release.py').chmod(0o444)
                 if pin == 'writable':
                     (anchor / 'release.sha256').chmod(0o666)
-            return self.rehearse(variant='production', summary=tar.API_ON, creds=tar.GOOD_CREDS, **kw)
+            kw.setdefault('summary', tar.API_ON)
+            return self.rehearse(variant='production', creds=tar.GOOD_CREDS, **kw)
         finally:
             tar.load = original
 
@@ -216,6 +217,16 @@ class ProductionVariantTests(tar.RehearsalAlwaysRollsBack):
         self.assert_baseline(mod, host)
         accept = [c for c in host.calls if str(c[1]).endswith('accept.py')]
         self.assertIn('--expect-device-api', accept[0])
+
+    def test_acceptance_expects_wine_only_when_policy_enables_it(self):
+        wine_on = {'resources': {'home': {'enabled': True, 'device_api': True, 'devices': 3},
+                                 'wine': {'enabled': True, 'device_api': True, 'devices': 3}}, 'wine_source': True}
+        mod, host, rc = self.rehearse_prod(pin='match', summary=wine_on)
+        self.assertEqual(rc, 0)
+        self.assertIn('--expect-wine', [c for c in host.calls if str(c[1]).endswith('accept.py')][0])
+        self.tearDown(); self.setUp()
+        mod, host, rc = self.rehearse_prod(pin='match')
+        self.assertNotIn('--expect-wine', [c for c in host.calls if str(c[1]).endswith('accept.py')][0])
 
     def test_production_unit_differs_from_device_api_unit_only_by_reviewed_lines(self):
         a = (DEPLOY / 'lifeos-platform-device-api.service').read_text().split('[Unit]', 1)[1].splitlines()

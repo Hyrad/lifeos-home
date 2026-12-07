@@ -312,6 +312,9 @@ def activate(a):
         record(a.evidence, 'serve-after.json', after)
         time.sleep(1)
         extra = ('--expect-device-api',) if getattr(a, 'unit_variant', 'base') in API_VARIANTS else ()
+        summary = json.loads((Path(a.evidence) / 'preflight.json').read_text()).get('config_summary', {})
+        if summary.get('wine_source') and summary.get('resources', {}).get('wine', {}).get('enabled'):
+            extra += ('--expect-wine',)
         result = run(sys.executable, str(Path(__file__).parent / 'accept.py'), '--port', str(a.port),
                      '--host', host_of(before), '--evidence', a.evidence, *extra, check=False)
         record(a.evidence, 'acceptance.log', result.stdout[-20000:] + result.stderr[-4000:])

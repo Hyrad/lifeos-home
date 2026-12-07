@@ -42,6 +42,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument('--host', required=True); p.add_argument('--port', type=int, required=True); p.add_argument('--evidence', required=True)
     p.add_argument('--expect-device-api', action='store_true')
+    p.add_argument('--expect-wine', action='store_true', help='policy enables Wine with a source pin')
     a = p.parse_args()
     origin = f'https://{a.host}:{a.port}'
     api = {'X-LifeOS-Client': 'home', 'Sec-Fetch-Site': 'same-origin', 'Accept': 'application/json'}
@@ -72,7 +73,7 @@ def main():
     expect('health', s, 200)
     health = json.loads(body) if s == 200 else {}
     expect('health sessions not writable without recovery gate', health.get('domains', {}).get('cooking-sessions') in ('read-only', 'disabled'), True)
-    expect('health wine source not configured', health.get('domains', {}).get('wine-supplies'), 'not-configured')
+    expect('health wine source matches policy', health.get('domains', {}).get('wine-supplies'), 'configured' if a.expect_wine else 'not-configured')
     if a.expect_device_api:
         expect('Device API token obtainable with exactly devices:core:read (in-sandbox egress)', health.get('domains', {}).get('device-api'), 'ok')
         expect('egress lock active (TCP 443 only, no UDP/MPTCP/SCTP)', health.get('domains', {}).get('egress'), 'tcp-443-only')
@@ -84,9 +85,17 @@ def main():
     expect('cross-site fetch denied', get(a.host, a.port, 'GET', '/lifeos-home/', {'Sec-Fetch-Site': 'cross-site'})[0], 403)
     expect('API without client label denied', get(a.host, a.port, 'GET', '/api/v1/platform/registry', {'Sec-Fetch-Site': 'same-origin'})[0], 403)
     expect('wrong client label denied', get(a.host, a.port, 'GET', '/api/v1/platform/registry', {**api, 'X-LifeOS-Client': 'wine-private'})[0], 403)
-    expect('Wine resource not activated', get(a.host, a.port, 'GET', '/api/v1/wine-supplies',
-                                              {'X-LifeOS-Client': 'wine-private', 'Sec-Fetch-Site': 'same-origin'})[0], lambda s: s in (403, 503))
-    expect('Wine UI not served while disabled', get(a.host, a.port, 'GET', '/lifeos-wine-production/')[0], 403)
+    if a.expect_wine:
+        s, _, body = get(a.host, a.port, 'GET', '/api/v1/wine-supplies', {'X-LifeOS-Client': 'wine-private', 'Sec-Fetch-Site': 'same-origin'})
+        items = (json.loads(body).get('items') if s == 200 else None)
+        expect('Wine supplies API returns an item list (read-only Notion source)', (s, isinstance(items, list)), (200, True))
+        expect('Wine UI served', get(a.host, a.port, 'GET', '/lifeos-wine-production/')[0], 200)
+        expect('Wine API refuses a foreign client label', get(a.host, a.port, 'GET', '/api/v1/wine-supplies',
+                                                              {'X-LifeOS-Client': 'home', 'Sec-Fetch-Site': 'same-origin'})[0], 403)
+    else:
+        expect('Wine resource not activated', get(a.host, a.port, 'GET', '/api/v1/wine-supplies',
+                                                  {'X-LifeOS-Client': 'wine-private', 'Sec-Fetch-Site': 'same-origin'})[0], lambda s: s in (403, 503))
+        expect('Wine UI not served while disabled', get(a.host, a.port, 'GET', '/lifeos-wine-production/')[0], 403)
     expect('session write blocked by recovery gate', get(a.host, a.port, 'PUT', '/api/v1/cooking/session',
                                                          {'X-LifeOS-Client': 'cooking', 'Sec-Fetch-Site': 'same-origin', 'Origin': origin,
                                                           'If-Match': '"r0"', 'Content-Type': 'application/json'}, b'{}')[0], lambda s: s in (403, 503))
