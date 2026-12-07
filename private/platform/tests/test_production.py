@@ -123,8 +123,8 @@ class HealthProbeTests(unittest.TestCase):
         self.cfg = Path(self.tmp.name) / 'platform.json'
         write_config(self.cfg, base_config(self.tmp.name))
         self.good = {'release': 'R1', 'apps': {'home': 'ready', 'cooking': 'ready'},
-                     'domains': {'device-api': 'ok', 'egress': 'tcp-443-only', 'wine-supplies': 'not-configured',
-                                 'cooking-sessions': 'read-only'}}
+                     'domains': {'device-api': 'ok', 'egress': 'tcp-443-only', 'wine-supplies': 'configured',
+                                 'cooking-sessions': 'read-only'}}  # base_config enables Wine with a source pin
         self.seen = []
 
     def run_probe(self, body=None, status=200, exc=None):
@@ -144,7 +144,7 @@ class HealthProbeTests(unittest.TestCase):
         self.assertEqual(hdrs.get('Sec-fetch-site'), 'same-origin')
 
     def test_each_invariant_breaks_health(self):
-        for key, bad in [('device-api', 'unavailable'), ('egress', 'none'), ('wine-supplies', 'configured'),
+        for key, bad in [('device-api', 'unavailable'), ('egress', 'none'), ('wine-supplies', 'not-configured'),
                          ('cooking-sessions', 'read-write')]:
             body = json.loads(json.dumps(self.good)); body['domains'][key] = bad
             with self.subTest(key=key):
@@ -152,6 +152,14 @@ class HealthProbeTests(unittest.TestCase):
                 self.assertFalse(out['healthy']); self.assertIn(key, out['failed'])
         body = json.loads(json.dumps(self.good)); body['apps']['cooking'] = 'missing'
         self.assertIn('apps', self.run_probe(body)['failed'])
+
+    def test_wine_expectation_follows_policy(self):
+        cfg = json.loads(self.cfg.read_text()); cfg['resources']['wine']['enabled'] = False; cfg.pop('wine_source')
+        write_config(self.cfg, cfg)
+        body = json.loads(json.dumps(self.good)); body['domains']['wine-supplies'] = 'not-configured'
+        self.assertTrue(self.run_probe(body)['healthy'])
+        body['domains']['wine-supplies'] = 'configured'  # reader present although policy disables Wine
+        self.assertIn('wine-supplies', self.run_probe(body)['failed'])
 
     def test_transport_failures_unhealthy_without_detail_leak(self):
         out = self.run_probe(exc=urllib.error.HTTPError('u', 403, 'forbidden', {}, None))

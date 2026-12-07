@@ -2,7 +2,8 @@
 
 Requests the gateway's health endpoint through the real Tailscale Serve ingress (as the IdeaPad,
 the server's own allowlisted device), and checks the security-relevant invariants, not just HTTP 200:
-  device-api == ok, egress == tcp-443-only, wine-supplies == not-configured,
+  device-api == ok, egress == tcp-443-only, wine-supplies == what the live policy says (configured only when the
+  policy enables Wine with a source pin, otherwise not-configured),
   cooking-sessions not read-write (writes stay disabled until the recovery gate).
 Prints one JSON line; exit 0 healthy, 1 unhealthy. Never prints bodies, headers or identities.
 """
@@ -13,7 +14,12 @@ import urllib.request
 
 from . import config as config_mod
 
-EXPECT = {'device-api': 'ok', 'egress': 'tcp-443-only', 'wine-supplies': 'not-configured'}
+EXPECT = {'device-api': 'ok', 'egress': 'tcp-443-only'}
+
+
+def expected_wine(cfg):
+    wine = cfg.resources.get('wine')
+    return 'configured' if (cfg.wine_source and wine is not None and wine.enabled) else 'not-configured'
 
 
 def probe(config_path, opener=None, timeout=10):
@@ -38,6 +44,8 @@ def probe(config_path, opener=None, timeout=10):
         return {'healthy': False, 'reason': f'http {status}'}
     domains = body.get('domains', {})
     failures = [k for k, v in EXPECT.items() if domains.get(k) != v]
+    if domains.get('wine-supplies') != expected_wine(cfg):
+        failures.append('wine-supplies')
     if domains.get('cooking-sessions') not in ('read-only', 'disabled'):
         failures.append('cooking-sessions')
     if any(v != 'ready' for v in body.get('apps', {}).values()) or not body.get('apps'):
