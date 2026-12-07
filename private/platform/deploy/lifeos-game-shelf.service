@@ -1,0 +1,47 @@
+# LifeOS Game Shelf (first functional pass) — the UNMODIFIED Game Shelf Node service on 127.0.0.1:4317 only.
+# Reachable from the tailnet ONLY through lifeos-gs-gate (Tailscale Serve :443, own origin, platform authentication).
+# Native Windows actions are disabled (GAME_SHELF_DISABLE_NATIVE=1; also unavailable on Linux).
+# Source integrity: refuses to start unless ~/game-shelf is exactly the pinned commit with no tracked modifications.
+# Only ~/game-shelf/data is writable (library, backups, process record); everything else read-only.
+[Unit]
+Description=LifeOS Game Shelf (loopback 127.0.0.1:4317; tailnet via lifeos-gs-gate :443)
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=%h/game-shelf
+Environment=GAME_SHELF_DISABLE_NATIVE=1
+Environment=GAME_SHELF_PORT=4317
+Environment=NODE_ENV=production
+ExecStartPre=/usr/bin/sh -c 'test "$$(git -C %h/game-shelf rev-parse HEAD)" = 10008fd080db6374b9412aae87f596d617d8aea2 && git -C %h/game-shelf diff --quiet HEAD'
+ExecStart=%h/.nvm/versions/node/v22.22.2/bin/node %h/game-shelf/server.mjs
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=30
+
+MemoryHigh=192M
+MemoryMax=256M
+TasksMax=64
+LimitCORE=0
+NoNewPrivileges=yes
+UMask=0077
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/game-shelf/data
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=default.target

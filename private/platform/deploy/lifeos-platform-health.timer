@@ -1,0 +1,11 @@
+# PLATFORM-04: run the health probe 5 min after boot and every 15 min.
+[Unit]
+Description=LifeOS private platform health probe schedule
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

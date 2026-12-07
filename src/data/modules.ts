@@ -1,4 +1,5 @@
-import type { ApplicationRoute, ModuleDefinition } from "../types/module";
+import type { ApplicationRoute, Deployment, ModuleDefinition } from "../types/module";
+import type { PlatformRegistry } from "./platform";
 
 export const winePageURL = "https://hyrad.github.io/lifeos-wine-production/";
 export const journeyPageURL = "https://hyrad.github.io/journey-tracker/";
@@ -25,6 +26,7 @@ export function routeAccessLabel(route: ApplicationRoute) {
     "publication-review": "Direct link needs publication approval",
     "authenticated-only": "Private link requires authenticated delivery",
     "pending-review": "Destination unverified",
+    "private-deployment": "Opens from the private LifeOS server",
   }[route.visibility];
 }
 const privateApp = {
@@ -118,10 +120,18 @@ export const navigationManifest = {
     },
     {
       ...directoryEntry,
-      id: "cooking", label: "Cooking", description: "Recipe and cooking references.",
+      id: "cooking", label: "Cooking", description: "Kitchen companion: guided recipes, servings and timers.",
       domain: "Food & drink", icon: "food", tone: "amber", status: "active",
       canonical: { owner: "area", role: "reference", label: "Cooking / Cookbook", route: approvedNotionRoutes.cookbook, linkSection: "surfaces" },
-      related: ["shopping"], evidence: "Cuisine owner and Cookbook",
+      // LIFEOS-COOK-03: independent app, privately hosted (COOK-02) and accepted
+      // on iPad. Launchable only from the private-server build; the public
+      // build lists it without a link and never contains a hostname.
+      application: {
+        label: "LifeOS Cooking", status: "live", installation: "standalone-manifest",
+        route: { visibility: "private-deployment", path: "/lifeos-cooking/" },
+      },
+      placement: ["apps", "workstreams"],
+      related: ["shopping"], evidence: "Cuisine owner, Cookbook and LifeOS Cooking private deployment (COOK-02)",
     },
     {
       ...directoryEntry,
@@ -155,6 +165,32 @@ export function publicLaunchURL(module: ModuleDefinition) {
   if (app.route.visibility === "public-safe" || app.route.visibility === "approved-authenticated-launch") {
     return app.route.url;
   }
+}
+
+// Build-time deployment. GitHub Pages builds are "public" (the default); only
+// the private LifeOS server release sets VITE_LIFEOS_DEPLOYMENT=private-server.
+export function currentDeployment(): Deployment {
+  return import.meta.env.VITE_LIFEOS_DEPLOYMENT === "private-server" ? "private-server" : "public";
+}
+
+/** Launch address for this deployment: approved URLs everywhere, same-origin private paths only on the server.
+ *  On the shared private platform, its registry decides availability of same-origin app routes. */
+export function launchURL(module: ModuleDefinition, deployment: Deployment = currentDeployment(), registry?: PlatformRegistry) {
+  const app = module.application;
+  const platform = deployment === "private-server" ? registry?.get(module.id) : undefined;
+  if (platform) {
+    if (platform.status === "available") return platform.route;
+    return app?.route.visibility === "private-deployment" ? undefined : publicLaunchURL(module);
+  }
+  if (app?.status === "live" && app.route.visibility === "private-deployment") {
+    return deployment === "private-server" ? app.route.path : undefined;
+  }
+  return publicLaunchURL(module);
+}
+
+/** Apps entries that cannot launch from this deployment but should stay discoverable. */
+export function isPrivateServerApp(module: ModuleDefinition) {
+  return module.application?.route.visibility === "private-deployment";
 }
 
 export const homeSections = [
